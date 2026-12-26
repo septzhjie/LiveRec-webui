@@ -24,6 +24,8 @@
   - 对 `rtmp_live` 做 `html.unescape()` 反转义，并对同时包含 `expire=300` 与 `fcdn=ws` 的地址追加 `&expire=0`。
   - *注：斗鱼匿名态高画质流默认携带 `expire=300`（5 分钟断流）；填入包含 `acf_auth` 的斗鱼登录 Cookie 后可获取 `expire=0` 的不断流地址。*
 - **移除残留变量引用**：清理 `main.py` 精简海外平台后遗留的 `overseas_platform_host` 循环，修复 `NameError`。
+- **抖音匿名探活报错修复**（PR #1）：修复匿名探活跳过完整检测时 `port_info` 为 `list` 引发的 `AttributeError`。
+- **多时段定时录制恢复修复**：确保多窗口定时录制在时段切换后能够正常恢复录制。
 - **MP4 转封装优化**：为 `converts_mp4()` 的重编码与直接封装两个分支均添加 `-movflags +faststart`，将 `moov` 索引置于文件头部，支持边下边播与快速拖动进度条。
 
 ### 新增功能
@@ -67,6 +69,7 @@
 ├── webui/                  # FastAPI + 原生前端控制台
 │   └── static/
 ├── Dockerfile
+├── Dockerfile.slim         # 精简版多阶段镜像构建文件（推荐）
 ├── docker-compose.yml
 ├── ffmpeg_install.py       # FFmpeg 检测与安装
 ├── i18n.py
@@ -99,9 +102,27 @@ python3 main.py
 uvicorn webui.app:app --host 0.0.0.0 --port 8000
 ```
 
-### Docker Compose 运行（推荐）
+### Docker Hub 预构建镜像
+
+镜像仓库：[https://hub.docker.com/r/septzhjie/liverec-webui](https://hub.docker.com/r/septzhjie/liverec-webui)
+
+| Tag | 大小（解压后） | 平台 | 说明 |
+| --- | :---: | :---: | --- |
+| `2026.12.27.1-slim` | ~766 MB | `linux/amd64` | **推荐**。基于最新 `main`（`78eaf74`，含 PR #1 修复与 `Dockerfile.slim`） |
+| `2026.12.26.1-slim` | ~766 MB | `linux/amd64` | 精简版（基于 `6786ba6`） |
+| `2026.12.26.1` | ~1.17 GB | `linux/amd64` | 标准版（基于 `Dockerfile` + apt 全量依赖） |
 
 ```bash
+docker pull septzhjie/liverec-webui:2026.12.27.1-slim
+```
+
+### Docker Compose 运行（推荐）
+
+`docker-compose.yml` 默认使用精简版 `Dockerfile.slim`：
+
+```bash
+docker compose up -d
+# 或本地重新构建后启动
 docker compose up -d --build
 ```
 
@@ -113,6 +134,9 @@ docker compose up -d --build
 # 查看日志
 docker compose logs -f
 
+# 查看容器内进程状态（录制器 + WebUI）
+docker exec douyin-live-recorder supervisorctl -c /app/docker/supervisord.conf status
+
 # 重启服务
 docker compose restart
 
@@ -123,12 +147,19 @@ docker compose down
 ### 本地构建镜像
 
 ```bash
-docker build -t douyin-live-recorder-webui:latest .
+# 精简版（推荐，约 766 MB：静态 ffmpeg/ffprobe + 单文件 node + pip 安装 supervisor）
+docker build -f Dockerfile.slim --platform linux/amd64 \
+  --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --build-arg GIT_SHA="$(git rev-parse --short HEAD)" \
+  -t septzhjie/liverec-webui:2026.12.27.1-slim .
+
+# 标准版（基于原 Dockerfile）
+docker build -t septzhjie/liverec-webui:2026.12.26.1 .
 
 # 国内网络可指定 pip 镜像源
-docker build \
+docker build -f Dockerfile.slim \
   --build-arg PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple \
-  -t douyin-live-recorder-webui:latest .
+  -t septzhjie/liverec-webui:2026.12.27.1-slim .
 ```
 
 ## 核心配置说明
