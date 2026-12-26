@@ -1,0 +1,66 @@
+# DouyinLiveRecorder + WebUI（方案 A 精简对比版）
+# 相比原 Dockerfile 的精简项：
+#   1. 从 mwader/static-ffmpeg 复制静态 ffmpeg/ffprobe，避免 apt 拉入 LLVM/Mesa/Flite 等 ~230MB 无关库
+#   2. 从 node:20-slim 仅复制 /usr/local/bin/node，去掉 npm/corepack/gnupg/curl 及 NodeSource 仓库配置
+#   3. supervisor 改由 pip 安装，避免 Debian Trixie 额外拉入一整套 python3.13（~35MB）
+#   4. HEALTHCHECK 改用 Python 标准库，运行期不再依赖 curl
+#
+# 构建示例：
+#   docker build -f Dockerfile.slim --platform linux/amd64 \
+#     --build-arg BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+#     --build-arg GIT_SHA="$(git rev-parse --short HEAD)" \
+#     -t septzhjie/liverec-webui:2026.12.26.1-slim .
+
+FROM mwader/static-ffmpeg:7.1 AS ffmpeg-bin
+FROM node:20-slim AS node-bin
+
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    TZ=Asia/Shanghai \
+    LANG=C.UTF-8 \
+    DLR_NO_CLEAR=1 \
+    DLR_NONINTERACTIVE=1 \
+    WEBUI_PORT=8000
+
+WORKDIR /app
+
+# 仅安装时区与 CA 证书（以及 node 动态链接所需的最小运行时）
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends tzdata ca-certificates libstdc++6; \
+    ln -snf /usr/share/zoneinfo/$TZ /etc/localtime; \
+    echo "$TZ" > /etc/timezone; \
+    rm -rf /var/lib/apt/lists/*
+
+# 精简二进制：静态 ffmpeg/ffprobe + 单文件 node（不含 npm/corepack）
+COPY --from=ffmpeg-bin /ffmpeg /ffprobe /usr/local/bin/
+COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node
+
+# Python 依赖（含 supervisor，避免 apt 安装额外拉取 python3.13）
+COPY requirements.txt requirements-webui.txt ./
+ARG PIP_INDEX_URL=https://pypi.org/simple
+RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} \
+    -r requirements.txt \
+    -r requirements-webui.txt \
+    "supervisor>=4.2.5"
+
+COPY . .
+
+RUN mkdir -p /app/config /app/logs /app/downloads /app/backup_config /run/dlr \
+ && cp -a /app/config /app/config_default \
+ && chmod +x /app/docker/entrypoint.sh
+
+# 构建信息：WebUI 的「系统状态」页会读取
+ARG BUILD_TIME=""
+ARG GIT_SHA=""
+RUN printf '{"build_time":"%s","git_sha":"%s"}' "${BUILD_TIME}" "${GIT_SHA}" > /app/build_info.json
+
+EXPOSE 8000
+VOLUME ["/app/config", "/app/downloads", "/app/logs"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+    CMD python -c "import os, urllib.request; port = os.environ.get('WEBUI_PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/health', timeout=4).read()" || exit 1
+
+ENTRYPOINT ["/bin/bash", "/app/docker/entrypoint.sh"]
