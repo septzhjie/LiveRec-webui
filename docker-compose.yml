@@ -1,7 +1,9 @@
 services:
   app:
-    build: .
-    image: douyin-live-recorder-webui:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.slim
+    image: septzhjie/liverec-webui:2026.12.26.1-slim
     container_name: douyin-live-recorder
     ports:
       - "8000:8000"
