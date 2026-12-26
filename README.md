@@ -12,6 +12,34 @@
 - B站（`live.bilibili.com`）
 - 自定义直链（`.m3u8` / `.flv`）
 
+## 修复与新增功能
+
+### 问题修复
+
+- **虎牙高画质秒断修复**：移除 `main.py` 中 `OD` / `BD` / `UHD` 分流至小程序接口 `get_huya_app_stream_url()` 的逻辑，统一走网页端 `get_huya_stream_data()` + `get_huya_stream_url()`，解决原画 / 蓝光 / 超清开录 3~5 秒即断流的问题。
+- **斗鱼取流方法替换**：参考 [June6699/dart_simple_live](https://github.com/June6699/dart_simple_live) 重构 `src/spider.py` 与 `src/stream.py` 的斗鱼取流链路：
+  - 使用 `swf_api/homeH5Enc` 获取签名脚本（失败时回退抓取房间页）；
+  - 使用一致的设备号 `did`（优先取 Cookie 中的 `acf_did`，匿名态使用进程内随机 32 位 hex）与桌面端 UA；
+  - 采用两步法 `getH5Play`：先拉取 `cdnsWithName`（`scdn*` 排到最后），再按优选 CDN 顺序请求目标画质并校验 `error == 0`；
+  - 对 `rtmp_live` 做 `html.unescape()` 反转义，并对同时包含 `expire=300` 与 `fcdn=ws` 的地址追加 `&expire=0`。
+  - *注：斗鱼匿名态高画质流默认携带 `expire=300`（5 分钟断流）；填入包含 `acf_auth` 的斗鱼登录 Cookie 后可获取 `expire=0` 的不断流地址。*
+- **移除残留变量引用**：清理 `main.py` 精简海外平台后遗留的 `overseas_platform_host` 循环，修复 `NameError`。
+- **MP4 转封装优化**：为 `converts_mp4()` 的重编码与直接封装两个分支均添加 `-movflags +faststart`，将 `moov` 索引置于文件头部，支持边下边播与快速拖动进度条。
+
+### 新增功能
+
+- **单房间定时录制**：
+  - 支持在 WebUI「添加主播 / 编辑主播」中为每个房间独立配置定时录制（开关、多时段 `HH:MM` 增删、星期筛选，支持跨午夜如 `20:00-02:00`）；
+  - 规则存储在 `config/webui_state.json`，录制器通过 `webui/bridge.py` 按 `mtime` 热加载，**修改无需重启**；
+  - 非时段内开录前自动拦截并标记为「非时段待命」（不请求 API、不触发推送）；录制中离开时段后自动向 `ffmpeg` 发送优雅退出信号并正常执行转封装收尾。
+- **WebUI Cookie 自动解析精简**：
+  - 在「全局设置 → Cookie 凭证」粘贴浏览器完整 Cookie 并保存时，`webui/schema.py` 自动去除 `Cookie:` 前缀、换行、多余空格与重复键，仅保留各平台必需/核心字段，并回显精简前后数量统计：
+    - 斗鱼：`acf_auth`、`acf_did`、`dy_did`、`acf_uid`
+    - B站：`SESSDATA`、`bili_jct`、`DedeUserID`、`DedeUserID__ckMd5`、`buvid3`、`buvid4`、`sid`
+    - 抖音：`ttwid`、`sessionid`、`sessionid_ss`、`sid_guard`、`sid_tt`、`uid_tt`、`uid_tt_ss`、`msToken`、`odin_tt`、`__ac_nonce`、`__ac_signature`、`passport_csrf_token`、`csrf_session_id`
+    - 虎牙：`yyuid`、`udb_uid`、`udb_n`、`udb_oar`、`udb_passdata`、`udb_guiddata`、`udb_deviceid`、`PHPSESSID`、`guid`
+  - 若输入未匹配到任何白名单字段，则保留清洗后的原文以避免误清空。
+
 ## 项目结构
 
 ```text
@@ -128,4 +156,5 @@ https://live.bilibili.com/789012
 ## 相关与致谢
 
 - 上游项目：[ihmily/DouyinLiveRecorder](https://github.com/ihmily/DouyinLiveRecorder)
+- 斗鱼取流实现参考：[June6699/dart_simple_live](https://github.com/June6699/dart_simple_live)
 - 许可证：MIT（见 [LICENSE](./LICENSE)）
