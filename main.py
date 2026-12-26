@@ -71,6 +71,7 @@ stream_stall_timeout = 90
 recording_time_list = {}
 # 刚刚因为「直播流卡死」而中止的地址：下一轮不用等满整个循环时间，10 秒后就重试
 stream_stalled = set()
+schedule_stopped = set()
 script_path = os.path.split(os.path.realpath(sys.argv[0]))[0]
 config_file = f'{script_path}/config/config.ini'
 url_config_file = f'{script_path}/config/URL_config.ini'
@@ -813,8 +814,9 @@ def check_subprocess(record_name: str, record_url: str, ffmpeg_command: list, sa
             ffmpeg_quit(process)
             if save_type == 'TS':
                 convert_recorded_ts(save_file_path, split_video_by_time, session_started)
+            schedule_stopped.add(record_url)
             ui_mark(record_url, status='scheduled', message=f'等待时段 {sched_text}'.strip())
-            return True
+            return False
         time.sleep(1)
         if stream_stall_timeout > 0 and (watch_file or watch_dir):
             target = watch_file
@@ -1140,13 +1142,14 @@ def start_record(url_data: tuple, count_variable: int = -1) -> None:
                 try:
                     if record_url in url_comments or exit_recording:
                         color_obj.print_colored(f"[{anchor_name}]已被注释,本条线程将会退出", color_obj.YELLOW)
+                        clear_record_info(anchor_name, record_url)
                         ui_unmark(record_url)
                         return
                     if not ui_schedule_ok(record_url):
                         sched_text = ui_schedule_text(record_url)
                         ui_mark(record_url, status='scheduled', name=anchor_name or '',
                                 message=f'等待时段 {sched_text}'.strip())
-                        time.sleep(30)
+                        time.sleep(10)
                         continue
                     port_info = []
                     dm_base = None      # 本段视频的前缀（分段时用来给弹幕文件命名）
@@ -1536,6 +1539,11 @@ def start_record(url_data: tuple, count_variable: int = -1) -> None:
 
                 else:
                     x = num
+
+                # 刚因离开定时时段停录：立即回到外层进入非时段 10s 短轮询，不要被 else: x = num 覆盖
+                if record_url in schedule_stopped:
+                    schedule_stopped.discard(record_url)
+                    x = 0
 
                 # 这里是正常循环
                 # B 站额外插一层轻量探活：等待期间每「B站快速检测间隔」秒问一次 room_init，
