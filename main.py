@@ -1151,7 +1151,8 @@ def start_record(url_data: tuple, count_variable: int = -1) -> None:
                                 message=f'等待时段 {sched_text}'.strip())
                         time.sleep(10)
                         continue
-                    port_info = []
+                    port_info = {}
+                    skip_full_check = False
                     dm_base = None      # 本段视频的前缀（分段时用来给弹幕文件命名）
                     if record_url.find("douyin.com/") > -1:
                         platform = '抖音直播'
@@ -1234,6 +1235,12 @@ def start_record(url_data: tuple, count_variable: int = -1) -> None:
                     else:
                         logger.error(f'{record_url} {platform}直播地址')
                         return
+
+                    if skip_full_check:
+                        ui_mark(record_url, status='idle', name=anchor_name or '', platform=platform)
+                        count_time = time.time()
+                        time.sleep(max(random.randint(-5, 5) + delay_default, 0))
+                        continue
 
                     if anchor_name:
                         if '主播:' in anchor_name:
